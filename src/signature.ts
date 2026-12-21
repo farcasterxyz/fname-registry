@@ -2,13 +2,27 @@ import { ethers } from 'ethers';
 import * as process from 'process';
 import { createPublicClient, fallback, http } from 'viem';
 import { optimism } from 'viem/chains';
-import { CCIP_ADDRESS, OP_ALCHEMY_SECRET, WARPCAST_ADDRESS } from './env.js';
+import { CCIP_ADDRESS, ENVIRONMENT, OP_ALCHEMY_SECRET, WARPCAST_ADDRESS } from './env.js';
 
-export const signer = ethers.Wallet.fromPhrase(
-  process.env.MNEMONIC || 'test test test test test test test test test test test junk'
-);
+// Everyone knows the key of this mnemonic. The signer is an admin key, so only test and dev may fall back to it.
+export const DEFAULT_MNEMONIC = 'test test test test test test test test test test test junk';
+export const DEFAULT_FID = 14045;
+const allowDefaultSigner = ENVIRONMENT === 'test' || ENVIRONMENT === 'dev';
+
+if (!allowDefaultSigner && !process.env.MNEMONIC) {
+  throw new Error('MNEMONIC missing from .env');
+}
+export const signer = ethers.Wallet.fromPhrase(process.env.MNEMONIC || DEFAULT_MNEMONIC);
 export const signerAddress = signer.address;
-export const signerFid = parseInt(process.env.FID || '14045');
+if (!allowDefaultSigner && signerAddress === ethers.Wallet.fromPhrase(DEFAULT_MNEMONIC).address) {
+  throw new Error('MNEMONIC must not be the default test mnemonic');
+}
+
+// The FID is not a secret: only the signer key above can sign for it, so a deployment may leave FID unset.
+if (process.env.FID && !/^[1-9][0-9]*$/.test(process.env.FID)) {
+  throw new Error('FID must be a positive integer');
+}
+export const signerFid = process.env.FID ? parseInt(process.env.FID) : DEFAULT_FID;
 
 type KeyToFid = {
   [key: number]: string;

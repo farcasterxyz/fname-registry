@@ -5,18 +5,16 @@ const ENV_KEYS = ['ENVIRONMENT', 'MNEMONIC', 'FID', 'OP_ALCHEMY_SECRET', 'WARPCA
 const savedEnv: Record<string, string | undefined> = {};
 const DEFAULT_ADDRESS = ethers.Wallet.fromPhrase('test test test test test test test test test test test junk').address;
 
-// The signer is read when the module loads, so every case loads a fresh copy with its own environment
+// The signer is read when the module loads, so every case loads a fresh copy with its own environment.
+// An unset key is set to '' and not deleted: dotenv fills deleted keys from a local .env, but keeps keys that exist.
+// The code treats '' the same as unset.
 const loadSignature = async (env: Record<string, string | undefined>) => {
   jest.resetModules();
   process.env['OP_ALCHEMY_SECRET'] = 'dummy';
   process.env['WARPCAST_ADDRESS'] = 'dummy';
   process.env['CCIP_ADDRESS'] = '0x4ea0be853219be8c9ce27200bdeee36881612ff2';
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
+  for (const key of ['ENVIRONMENT', 'MNEMONIC', 'FID']) {
+    process.env[key] = env[key] ?? '';
   }
   return await import('../src/signature.js');
 };
@@ -41,7 +39,7 @@ describe('signer configuration', () => {
   const ownMnemonic = ethers.Wallet.createRandom().mnemonic!.phrase;
 
   test('test and dev use the default signer and FID', async () => {
-    // An unset ENVIRONMENT is dev (src/env.ts)
+    // An unset or empty ENVIRONMENT is dev (src/env.ts)
     for (const environment of ['test', 'dev', undefined]) {
       const signature = await loadSignature({ ENVIRONMENT: environment, MNEMONIC: undefined, FID: undefined });
       expect(signature.signerAddress).toBe(DEFAULT_ADDRESS);

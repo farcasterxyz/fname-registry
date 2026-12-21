@@ -4,7 +4,7 @@ import { createPublicClient, fallback, http } from 'viem';
 import { optimism } from 'viem/chains';
 import { CCIP_ADDRESS, ENVIRONMENT, OP_ALCHEMY_SECRET, WARPCAST_ADDRESS } from './env.js';
 
-// Everyone knows the key of this mnemonic. The signer is an admin key, so only test and dev may fall back to it.
+// Test and dev may use the default signer. Other environments must set their own MNEMONIC.
 export const DEFAULT_MNEMONIC = 'test test test test test test test test test test test junk';
 export const DEFAULT_FID = 14045;
 const allowDefaultSigner = ENVIRONMENT === 'test' || ENVIRONMENT === 'dev';
@@ -18,7 +18,7 @@ if (!allowDefaultSigner && signerAddress === ethers.Wallet.fromPhrase(DEFAULT_MN
   throw new Error('MNEMONIC must not be the default test mnemonic');
 }
 
-// The FID is not a secret: only the signer key above can sign for it, so a deployment may leave FID unset.
+// FID is optional and defaults to DEFAULT_FID.
 if (process.env.FID && !/^[1-9][0-9]*$/.test(process.env.FID)) {
   throw new Error('FID must be a positive integer');
 }

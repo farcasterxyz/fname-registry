@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import { getWriteClient, migrateToLatest } from '../src/db.js';
 import { log } from '../src/log.js';
 import {
+  ADMIN_KEYS,
   generateSignature,
   signer,
   signerAddress,
@@ -246,6 +247,83 @@ describe('app', () => {
       expect(response.status).toBe(400);
       expect(response.body.code).toBe('INVALID_SIGNATURE');
     });
+
+    // Raw JSON values, because JSON.stringify cannot write a number such as 1e400
+    const invalidFids = [
+      '"__proto__"',
+      '"toString"',
+      '"constructor"',
+      '"hasOwnProperty"',
+      '"abc"',
+      '""',
+      '"0"',
+      '"-1"',
+      '"1.5"',
+      '"014045"',
+      '" 14045"',
+      '1.5',
+      '-1',
+      '0',
+      'true',
+      'false',
+      '{}',
+      '{"toString":1}',
+      '[]',
+      '[14045]',
+      '9007199254740992',
+      '1e400',
+    ];
+    test.each(invalidFids)('should reject a transfer with fid %s', async (fid) => {
+      const name = `badfid-${invalidFids.indexOf(fid)}`;
+      // The signature is valid, so only the fid can cause the rejection
+      const signature = bytesToHex(await generateSignature(name, now, signerAddress, signer));
+      const response = await request(app)
+        .post('/transfers')
+        .set('Content-Type', 'application/json')
+        .send(
+          `{"name":"${name}","from":0,"to":4045,"owner":"${signerAddress}","timestamp":${now},"signature":"${signature}","fid":${fid}}`
+        );
+      expect(response.body).toEqual({ error: 'Validation failure', code: 'UNAUTHORIZED' });
+      expect(response.status).toBe(400);
+
+      const lookup = await request(app).get(`/transfers?name=${name}`);
+      expect(lookup.body.transfers).toHaveLength(0);
+    });
+
+    test('should accept the admin fids, also as numeric strings', async () => {
+      const backendSigner = ethers.Wallet.createRandom();
+      const savedBackendAddress = ADMIN_KEYS[14046]!;
+      ADMIN_KEYS[14046] = backendSigner.address;
+      try {
+        const admins = [
+          { fid: 14045, adminSigner: signer, name: 'adminfid-a', to: 4051 },
+          { fid: 14046, adminSigner: backendSigner, name: 'adminfid-b', to: 4052 },
+          { fid: '14045', adminSigner: signer, name: 'adminfid-c', to: 4053 },
+          { fid: '14046', adminSigner: backendSigner, name: 'adminfid-d', to: 4054 },
+        ];
+        const responses = await Promise.all(
+          admins.map(async ({ fid, adminSigner, name, to }) =>
+            request(app)
+              .post('/transfers')
+              .send({
+                name,
+                from: 0,
+                to,
+                owner: anotherSigner.address,
+                timestamp: now,
+                signature: bytesToHex(await generateSignature(name, now, anotherSigner.address, adminSigner)),
+                fid,
+              })
+          )
+        );
+        admins.forEach(({ name, to }, i) => {
+          expect(responses[i]!.body).toMatchObject({ transfer: { username: name, from: 0, to } });
+          expect(responses[i]!.status).toBe(200);
+        });
+      } finally {
+        ADMIN_KEYS[14046] = savedBackendAddress;
+      }
+    }, 15_000);
   });
 
   describe('signer', () => {

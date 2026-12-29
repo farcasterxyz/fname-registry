@@ -33,6 +33,12 @@ export const ADMIN_KEYS: KeyToFid = {
   14046: WARPCAST_ADDRESS, // Warpcast backend
 };
 
+// The fid comes from an unvalidated JSON body. ADMIN_KEYS[fid] also finds inherited properties, such as "__proto__" and
+// "toString", so look at own properties only.
+export function getAdminAddress(fid: number): string | undefined {
+  return Object.hasOwn(ADMIN_KEYS, fid) ? ADMIN_KEYS[fid] : undefined;
+}
+
 const hub_domain = {
   name: 'Farcaster name verification',
   version: '1',

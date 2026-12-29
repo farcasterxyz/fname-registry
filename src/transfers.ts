@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { Kysely, Selectable, Transaction, sql } from 'kysely';
 import { Database, TransfersTable } from './db.js';
-import { ADMIN_KEYS, generateSignature, signer, verifySignature } from './signature.js';
+import { generateSignature, getAdminAddress, signer, verifySignature } from './signature.js';
 import { reservedUsername } from './reserved.js';
 import { bytesToHex, currentTimestamp, hexToBytes } from './util.js';
 import { bytesCompare, validations } from '@farcaster/hub-nodejs';
@@ -91,8 +91,9 @@ async function lockNameAndFid(trx: Transaction<Database>, req: TransferRequest) 
 
 async function getAndValidateVerifierAddress(req: TransferRequest, idContract: IdRegistry) {
   // Admin transfer
-  if (ADMIN_KEYS[req.userFid]) {
-    return ADMIN_KEYS[req.userFid];
+  const adminAddress = getAdminAddress(req.userFid);
+  if (adminAddress) {
+    return adminAddress;
   }
 
   // For user transfers, make sure the userFid matches the transfer request if it's present and that the
@@ -125,6 +126,14 @@ async function getAndValidateVerifierAddress(req: TransferRequest, idContract: I
   return req.owner;
 }
 
+// Accepts a positive integer, also as a string such as "14045", because admin requests with a string fid already work
+function isValidFid(fid: unknown) {
+  if (typeof fid !== 'number' && !(typeof fid === 'string' && /^[1-9][0-9]*$/.test(fid))) {
+    return false;
+  }
+  return Number.isSafeInteger(Number(fid)) && Number(fid) > 0;
+}
+
 async function validateRequest(req: TransferRequest, idContract: IdRegistry) {
   // Fid 0 is the mint/burn address, and an address that owns no fid also resolves to fid 0 on-chain. A 0 -> 0
   // transfer would pass the fid ownership check for any such address, so it is never valid. The values come from an
@@ -133,12 +142,18 @@ async function validateRequest(req: TransferRequest, idContract: IdRegistry) {
     throw new ValidationError('UNAUTHORIZED');
   }
 
+  // The fid is optional, and a null fid counts as no fid. If it is present it must be a fid
+  if (req.userFid !== undefined && req.userFid !== null && !isValidFid(req.userFid)) {
+    log.warn(`Invalid user FID ${JSON.stringify(req.userFid)} in transfer request`);
+    throw new ValidationError('UNAUTHORIZED');
+  }
+
   const verifierAddress = await getAndValidateVerifierAddress(req, idContract);
   if (!verifierAddress) {
     throw new ValidationError('UNAUTHORIZED');
   }
 
-  if (reservedUsername(req.username) && !ADMIN_KEYS[req.userFid]) {
+  if (reservedUsername(req.username) && !getAdminAddress(req.userFid)) {
     throw new ValidationError('USERNAME_RESERVED');
   }
 
@@ -217,7 +232,11 @@ export async function validateTransfer(req: TransferRequest, db: Kysely<Database
   }
 
   // Non-admin users can only change their name once every 28 days
-  if (existingTransfer && !ADMIN_KEYS[req.userFid] && req.timestamp < existingTransfer.timestamp + NAME_CHANGE_DELAY) {
+  if (
+    existingTransfer &&
+    !getAdminAddress(req.userFid) &&
+    req.timestamp < existingTransfer.timestamp + NAME_CHANGE_DELAY
+  ) {
     throw new ValidationError('THROTTLED');
   }
 

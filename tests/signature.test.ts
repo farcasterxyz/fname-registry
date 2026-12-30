@@ -77,6 +77,16 @@ describe('signer configuration', () => {
     expect(Object.values(signature.ADMIN_KEYS)).not.toContain(DEFAULT_ADDRESS);
   });
 
+  test('only the admin fids have an admin address', async () => {
+    const { getAdminAddress, signerAddress } = await loadSignature({ ENVIRONMENT: 'test' });
+    expect(getAdminAddress(14045)).toBe(signerAddress);
+    expect(getAdminAddress(14046)).toBe('dummy');
+    // Inherited properties of a plain object are not admins
+    for (const fid of [1, undefined, '__proto__', 'toString', 'constructor', 'hasOwnProperty']) {
+      expect(getAdminAddress(fid as number)).toBeUndefined();
+    }
+  });
+
   test('treats an empty FID as unset', async () => {
     const signature = await loadSignature({ ENVIRONMENT: 'prod', MNEMONIC: ownMnemonic, FID: '' });
     expect(signature.signerFid).toBe(14045);

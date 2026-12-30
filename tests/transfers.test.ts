@@ -5,7 +5,7 @@ import { Kysely, sql } from 'kysely';
 import { getCurrentUsername, getLatestTransfer, TIMESTAMP_TOLERANCE } from '../src/transfers.js';
 import { currentTimestamp, hexToBytes } from '../src/util.js';
 import { createTestTransfer } from './utils.js';
-import { generateSignature, signer, signerAddress, signerFid } from '../src/signature.js';
+import { ADMIN_KEYS, generateSignature, signer, signerAddress, signerFid } from '../src/signature.js';
 import { ethers } from 'ethers';
 
 const db = getWriteClient();
@@ -432,6 +432,72 @@ describe('transfers', () => {
       await createTestTransfer(db, { username: 'retryname', to: 722, timestamp: now + 3 });
       expect((await getLatestTransfer(db, 'retryname'))!.to).toBe(722);
     });
+  });
+
+  describe('request fid', () => {
+    const user = ethers.Wallet.createRandom();
+
+    // A user transfer: the owner signs it and owns the fid on-chain
+    const userTransfer = async (username: string, from: number, to: number, timestamp: number, userFid: unknown) =>
+      createTestTransfer(
+        db,
+        {
+          username,
+          from,
+          to,
+          timestamp,
+          owner: user.address,
+          userSignature: await generateSignature(username, timestamp, user.address, user),
+          userFid: userFid as number | undefined,
+        },
+        from || to
+      );
+
+    test('a request with no fid is a user transfer', async () => {
+      const now = currentTimestamp();
+      await expect(userTransfer('nofid', 0, 900, now, undefined)).resolves.toBeDefined();
+      expect((await getLatestTransfer(db, 'nofid'))!.to).toBe(900);
+      await expect(userTransfer('nullfid', 0, 903, now, null)).resolves.toBeDefined();
+
+      // It does not get the admin exemptions
+      await expect(userTransfer('google', 0, 901, now, undefined)).rejects.toThrow('USERNAME_RESERVED');
+      await expect(userTransfer('nofid', 900, 0, now + 1, undefined)).rejects.toThrow('THROTTLED');
+    }, 15_000);
+
+    test('a user fid as a numeric string is rejected as before', async () => {
+      await expect(userTransfer('stringfid', 0, 902, currentTimestamp(), '902')).rejects.toThrow('UNAUTHORIZED');
+    });
+
+    test('admins can assign reserved names and are not throttled', async () => {
+      const backendSigner = ethers.Wallet.createRandom();
+      const savedBackendAddress = ADMIN_KEYS[14046]!;
+      ADMIN_KEYS[14046] = backendSigner.address;
+      try {
+        const now = currentTimestamp();
+        const adminTransfers = [
+          { username: 'nike', to: 910, admin: signer, userFid: 14045 },
+          { username: 'sony', to: 920, admin: backendSigner, userFid: 14046 },
+        ];
+        await Promise.all(
+          adminTransfers.map(async ({ username, to, admin, userFid }) => {
+            const move = async (from: number, to: number, timestamp: number) =>
+              createTestTransfer(db, {
+                username,
+                from,
+                to,
+                timestamp,
+                userSignature: await generateSignature(username, timestamp, owner, admin),
+                userFid,
+              });
+            await move(0, to, now);
+            await move(to, to + 1, now + 1);
+            expect((await getLatestTransfer(db, username))!.to).toBe(to + 1);
+          })
+        );
+      } finally {
+        ADMIN_KEYS[14046] = savedBackendAddress;
+      }
+    }, 15_000);
   });
 
   describe('concurrent requests', () => {

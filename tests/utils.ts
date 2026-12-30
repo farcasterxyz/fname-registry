@@ -22,7 +22,8 @@ export async function createTestTransfer(db: Kysely<Database>, opts: TestTransfe
   opts.owner = opts.owner ?? signerAddress;
   opts.userSignature =
     opts.userSignature ?? (await generateSignature(opts.username, opts.timestamp, opts.owner, signer));
-  const userFid = opts.userFid ?? signerFid;
+  // An explicit undefined means a request with no fid
+  const userFid = 'userFid' in opts ? opts.userFid : signerFid;
   const idRegistry = { idOf: jest.fn().mockReturnValue(Promise.resolve(idOfOwner || 0)) } as any;
   return createTransfer(
     {
@@ -32,7 +33,7 @@ export async function createTestTransfer(db: Kysely<Database>, opts: TestTransfe
       from: opts.from,
       to: opts.to,
       userSignature: bytesToHex(opts.userSignature),
-      userFid: userFid,
+      userFid: userFid as number,
     },
     db,
     idRegistry as any
